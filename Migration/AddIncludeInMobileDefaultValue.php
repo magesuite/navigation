@@ -1,71 +1,74 @@
 <?php
 
+declare(strict_types=1);
+
 namespace MageSuite\Navigation\Migration;
 
 class AddIncludeInMobileDefaultValue
 {
-    /**
-     * @var \Magento\Framework\DB\Adapter\AdapterInterface
-     */
-    protected $connection;
-
-    /**
-     * @var \Magento\Store\Model\StoreManagerInterface
-     */
-    protected $storeManager;
-
-    /**
-     * @var \Psr\Log\LoggerInterface
-     */
-    protected $logger;
-
-    /**
-     * @var \Magento\Framework\EntityManager\MetadataPool
-     */
-    protected $metadataPool;
-
-
     public function __construct(
-        \Magento\Framework\App\ResourceConnection $resourceConnection,
-        \Magento\Store\Model\StoreManagerInterface $storeManager,
-        \Magento\Framework\EntityManager\MetadataPool $metadataPool,
-        \Psr\Log\LoggerInterface $logger
+        protected \Magento\Framework\App\ResourceConnection $resourceConnection,
+        protected \Magento\Store\Model\StoreManagerInterface $storeManager,
+        protected \Magento\Framework\EntityManager\MetadataPool $metadataPool,
+        protected \Psr\Log\LoggerInterface $logger
     ) {
-        $this->connection = $resourceConnection->getConnection();
-        $this->storeManager = $storeManager;
-        $this->logger = $logger;
-        $this->metadataPool = $metadataPool;
     }
 
-    public function execute($includeInMobileAttributeId, $includeInDesktopAttributeId)
+    public function execute(int $includeInMobileAttributeId, int $includeInDesktopAttributeId): void
     {
-        $categoryEntityTable = $this->connection->getTableName('catalog_category_entity');
-        $categoryEntityIntTable = $this->connection->getTableName('catalog_category_entity_int');
-
-        $linkField = $this->metadataPool->getMetadata(\Magento\Catalog\Api\Data\CategoryInterface::class)->getLinkField();
-
-        $stores = $this->storeManager->getStores(true);
-
-        $storeIds = array_keys($stores);
+        $storeIds = array_keys($this->storeManager->getStores(true));
         sort($storeIds);
 
         foreach ($storeIds as $storeId) {
-            $query = "INSERT IGNORE INTO $categoryEntityIntTable (attribute_id, store_id, $linkField, value)
-              SELECT
-                $includeInMobileAttributeId AS attribute_id,
-                $storeId AS store_id,
-                category.$linkField,
-                category_int.value as value
-              FROM $categoryEntityTable AS category
-              LEFT JOIN $categoryEntityIntTable AS category_int ON category.$linkField = category_int.$linkField
-              WHERE category_int.attribute_id = $includeInDesktopAttributeId AND store_id = $storeId;";
-
-            try {
-                $this->connection->query($query);
-            } catch (Exception $e) {
-                $message = sprintf('Error during AddIncludeInMobileDefaultValue::execute(): %s, storeId: %s', $e->getMessage(), $storeId);
-                $this->logger->warning($message);
-            }
+            $this->copyValuesForStore((int)$storeId, $includeInMobileAttributeId, $includeInDesktopAttributeId);
         }
+    }
+
+    protected function copyValuesForStore(int $storeId, int $includeInMobileAttributeId, int $includeInDesktopAttributeId): void
+    {
+        $connection = $this->resourceConnection->getConnection();
+        $categoryEntityIntTable = $this->resourceConnection->getTableName('catalog_category_entity_int');
+        $select = $this->getSourceValuesSelect($storeId, $includeInMobileAttributeId, $includeInDesktopAttributeId);
+        $query = $connection->insertFromSelect(
+            $select,
+            $categoryEntityIntTable,
+            ['attribute_id', 'store_id', $this->getLinkField(), 'value'],
+            \Magento\Framework\DB\Adapter\AdapterInterface::INSERT_IGNORE
+        );
+
+        try {
+            $connection->query($query);
+        } catch (\Exception $e) {
+            $this->logger->warning(sprintf('Error during AddIncludeInMobileDefaultValue::execute(): %s, storeId: %s', $e->getMessage(), $storeId));
+        }
+    }
+
+    protected function getSourceValuesSelect(int $storeId, int $includeInMobileAttributeId, int $includeInDesktopAttributeId): \Magento\Framework\DB\Select
+    {
+        $linkField = $this->getLinkField();
+        $connection = $this->resourceConnection->getConnection();
+        $select = $connection->select();
+        $select->from(
+            ['category' => $this->resourceConnection->getTableName('catalog_category_entity')],
+            [
+                'attribute_id' => new \Magento\Framework\DB\Sql\Expression((string)$includeInMobileAttributeId),
+                'store_id' => new \Magento\Framework\DB\Sql\Expression((string)$storeId),
+                $linkField => sprintf('category.%s', $linkField),
+            ]
+        );
+        $select->joinLeft(
+            ['category_int' => $this->resourceConnection->getTableName('catalog_category_entity_int')],
+            sprintf('category.%1$s = category_int.%1$s', $linkField),
+            ['value' => 'category_int.value']
+        );
+        $select->where('category_int.attribute_id = ?', $includeInDesktopAttributeId);
+        $select->where('category_int.store_id = ?', $storeId);
+
+        return $select;
+    }
+
+    protected function getLinkField(): string
+    {
+        return $this->metadataPool->getMetadata(\Magento\Catalog\Api\Data\CategoryInterface::class)->getLinkField();
     }
 }
