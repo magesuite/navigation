@@ -95,7 +95,6 @@ Backend for the MageSuite main (desktop) and offcanvas (mobile) navigation: buil
 
 - `etc/module.xml` sequences only `Magento_Catalog`; `MageSuite_ContentConstructorFrontend`, `MageSuite_CategoryIcon`, `MageSuite_ThemeHelpers`, `MageSuite_ProductTile` and `Smile_ElasticsuiteCore` are used but not declared; composer also lacks `magesuite-content-constructor-frontend`
 - `etc/changelog.xml` uses module id `Creativestyle_Navigation` and lists only four entries
-- `Migration/AddIncludeInMobileDefaultValue.php` catches `Exception` without a leading backslash (resolves to a non-existent namespaced class, so SQL errors are not caught) and builds SQL by interpolation
 - `CategoryMapper::getRawImageUrl()` has a memo check without `return`, and `ltrim()` runs before the array branch, so the array branch cannot be reached; the missing return happens to keep the shared mapper from returning a previous category's image
 - `Block/Navigation/ActiveCategory.php` (frontend) takes `\Magento\Backend\Block\Template\Context`, and its template echoes the path unescaped
 - `README.md` only links to a Confluence page
